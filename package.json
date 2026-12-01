@@ -1,0 +1,19 @@
+{
+  "name": "trellod",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "trellod": "./src/cli.ts"
+  },
+  "scripts": {
+    "typecheck": "bun check",
+    "build": "bun build ./src/cli.ts --compile --outfile dist/trellod"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^7"
+  }
+}
