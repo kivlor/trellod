@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
 import { loadCredentials, saveCredentials, CONFIG_PATH } from "./config";
-import { Trello, TrelloError, type List } from "./trello";
+import { Trello, TrelloError, type Label, type List } from "./trello";
 
 const HELP = `trellod - control Trello boards from the command line
 
@@ -11,7 +11,12 @@ Usage:
   trellod tasks  <boardId> [--list <name|id>]     List open tasks (cards) on a board
   trellod get    <boardId> <cardId>               Show one task
   trellod create <boardId> --name <text> [--list <name|id>] [--desc <text>] [--due <iso>] [--top]
-                                                  Create a task (defaults to the board's first list)
+                 [--label <name|id|color>]...     Create a task (defaults to the board's first list)
+  trellod labels <boardId>                        List the labels defined on a board
+  trellod label  <boardId> <cardId> [--add <label>]... [--remove <label>]...
+                                                  Add or remove labels on a task
+                 Labels match by ID, then name (case-insensitive), then colour for unnamed labels.
+                 --create-labels makes any missing label on the board (with --color <color> if given).
   trellod delete <boardId> <cardId> [--archive]   Delete a task permanently (or archive it)
   trellod auth   --key <key> --token <token>      Save credentials to ${CONFIG_PATH}
 
@@ -42,6 +47,48 @@ function resolveList(lists: List[], ref: string): List {
   return hit;
 }
 
+/** Match a label by ID, then name (case-insensitive), then colour for unnamed labels. */
+function findLabel(labels: Label[], ref: string): Label | undefined {
+  const lower = ref.toLowerCase();
+  const byId = labels.find((l) => l.id === ref);
+  if (byId) return byId;
+  const byName = labels.filter((l) => l.name.toLowerCase() === lower);
+  if (byName.length > 1) fail(`Label name '${ref}' is ambiguous on this board; use a label ID from 'trellod labels'.`);
+  if (byName[0]) return byName[0];
+  const byColor = labels.filter((l) => !l.name && l.color === lower);
+  if (byColor.length > 1) fail(`Colour '${ref}' matches several unnamed labels; use a label ID from 'trellod labels'.`);
+  return byColor[0];
+}
+
+/** Resolve label refs to labels, creating missing ones on the board only when asked. */
+async function resolveLabels(
+  trello: Trello,
+  boardId: string,
+  refs: string[],
+  opts: { create?: boolean; color?: string },
+): Promise<Label[]> {
+  if (refs.length === 0) return [];
+  const labels = await trello.getLabels(boardId);
+  const out: Label[] = [];
+  for (const ref of refs) {
+    let label = findLabel(labels, ref);
+    if (!label) {
+      if (!opts.create) {
+        const known = labels.map((l) => l.name || `(${l.color})`).join(", ") || "none";
+        fail(`No label '${ref}' on this board. Available: ${known}. Pass --create-labels to create it.`);
+      }
+      // POST /labels only accepts the full board ID, not a short link.
+      const fullId = boardId.length === 24 ? boardId : (await trello.getBoard(boardId)).id;
+      label = await trello.createLabel(fullId, ref, opts.color);
+      labels.push(label);
+    }
+    if (!out.some((l) => l.id === label!.id)) out.push(label);
+  }
+  return out;
+}
+
+const labelView = (l: Label) => ({ id: l.id, name: l.name, color: l.color });
+
 /** Fetch a card and confirm it lives on the board the caller named. */
 async function cardOnBoard(trello: Trello, boardId: string, cardId: string) {
   const [board, card] = await Promise.all([trello.getBoard(boardId), trello.getCard(cardId)]);
@@ -58,6 +105,11 @@ async function main() {
       name: { type: "string", short: "n" },
       desc: { type: "string", short: "d" },
       due: { type: "string" },
+      label: { type: "string", multiple: true },
+      add: { type: "string", multiple: true },
+      remove: { type: "string", multiple: true },
+      "create-labels": { type: "boolean" },
+      color: { type: "string" },
       top: { type: "boolean" },
       archive: { type: "boolean" },
       key: { type: "string" },
@@ -125,14 +177,43 @@ async function main() {
       const lists = await trello.getLists(boardId);
       if (lists.length === 0) fail(`Board ${boardId} has no open lists to add a task to.`);
       const list = values.list ? resolveList(lists, values.list) : lists[0]!;
+      const labels = await resolveLabels(trello, boardId, values.label ?? [], {
+        create: values["create-labels"],
+        color: values.color,
+      });
       const card = await trello.createCard({
         idList: list.id,
         name,
         desc: values.desc,
         due: values.due,
         pos: values.top ? "top" : "bottom",
+        idLabels: labels.length ? labels.map((l) => l.id).join(",") : undefined,
       });
-      out({ id: card.id, name: card.name, list: list.name, url: card.shortUrl });
+      out({ id: card.id, name: card.name, list: list.name, labels: labels.map(labelView), url: card.shortUrl });
+      return;
+    }
+
+    case "labels": {
+      out((await trello.getLabels(boardId)).map(labelView));
+      return;
+    }
+
+    case "label": {
+      const adds = values.add ?? [];
+      const removes = values.remove ?? [];
+      if (adds.length === 0 && removes.length === 0) fail("Give at least one --add or --remove.", 2);
+      const card = await cardOnBoard(trello, boardId, need(args[1], "<cardId>"));
+      const toAdd = await resolveLabels(trello, card.idBoard, adds, {
+        create: values["create-labels"],
+        color: values.color,
+      });
+      const toRemove = await resolveLabels(trello, card.idBoard, removes, {});
+      const current = new Set(card.labels.map((l) => l.id));
+      // Skip no-ops: Trello errors when adding a label the card already has.
+      for (const l of toAdd) if (!current.has(l.id)) await trello.addLabel(card.id, l.id);
+      for (const l of toRemove) if (current.has(l.id)) await trello.removeLabel(card.id, l.id);
+      const after = await trello.getCard(card.id);
+      out({ id: after.id, name: after.name, labels: after.labels.map(labelView) });
       return;
     }
 

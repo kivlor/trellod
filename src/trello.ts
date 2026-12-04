@@ -9,6 +9,12 @@ export interface List {
   pos: number;
 }
 
+export interface Label {
+  id: string;
+  name: string;
+  color: string | null;
+}
+
 export interface Card {
   id: string;
   name: string;
@@ -21,7 +27,7 @@ export interface Card {
   url: string;
   shortUrl: string;
   dateLastActivity: string;
-  labels: { id: string; name: string; color: string | null }[];
+  labels: Label[];
 }
 
 const CARD_FIELDS =
@@ -81,8 +87,32 @@ export class Trello {
     return this.request("GET", `/cards/${cardId}`, { fields: CARD_FIELDS });
   }
 
-  createCard(input: { idList: string; name: string; desc?: string; due?: string; pos?: string }): Promise<Card> {
+  createCard(input: {
+    idList: string;
+    name: string;
+    desc?: string;
+    due?: string;
+    pos?: string;
+    idLabels?: string;
+  }): Promise<Card> {
     return this.request("POST", "/cards", input);
+  }
+
+  getLabels(boardId: string): Promise<Label[]> {
+    return this.request("GET", `/boards/${boardId}/labels`, { fields: "name,color", limit: "1000" });
+  }
+
+  createLabel(idBoard: string, name: string, color?: string): Promise<Label> {
+    // Trello treats the string "null" as "no colour".
+    return this.request("POST", "/labels", { idBoard, name, color: color ?? "null" });
+  }
+
+  addLabel(cardId: string, labelId: string): Promise<unknown> {
+    return this.request("POST", `/cards/${cardId}/idLabels`, { value: labelId });
+  }
+
+  removeLabel(cardId: string, labelId: string): Promise<unknown> {
+    return this.request("DELETE", `/cards/${cardId}/idLabels/${labelId}`);
   }
 
   deleteCard(cardId: string): Promise<unknown> {

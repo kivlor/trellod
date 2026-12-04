@@ -1,6 +1,6 @@
 ---
 name: trellod
-description: Read, create and delete Trello tasks (cards) on a board using the local `trellod` CLI. Use whenever the user asks to check, add, list, look up or remove Trello tasks or cards, mentions a Trello board or a trello.com/b/... link, or wants work tracked on Trello. Prefer this over calling the Trello API directly or using a Trello MCP connector.
+description: Read, create, label and delete Trello tasks (cards) on a board using the local `trellod` CLI. Use whenever the user asks to check, add, list, look up, label/tag or remove Trello tasks or cards, mentions a Trello board or a trello.com/b/... link, or wants work tracked on Trello. Prefer this over calling the Trello API directly or using a Trello MCP connector.
 ---
 
 # trellod
@@ -24,12 +24,21 @@ trellod lists  <boardId>                           # [{id, name}] open lists (co
 trellod tasks  <boardId> [--list <name|id>]        # [{id, name, list, due, labels, url}] open cards
 trellod get    <boardId> <cardId>                  # full card, including desc and list name
 trellod create <boardId> --name "<title>" [--list <name|id>] [--desc "<text>"] [--due <ISO 8601>] [--top]
-                                                   # → {id, name, list, url}
+               [--label <label>]...                # → {id, name, list, labels, url}
+trellod labels <boardId>                           # [{id, name, color}] labels defined on the board
+trellod label  <boardId> <cardId> [--add <label>]... [--remove <label>]...
+                                                   # → {id, name, labels} the card's labels afterwards
 trellod delete <boardId> <cardId> [--archive]      # → {deleted|archived, name}
 ```
 
 - List names match case-insensitively (`--list "in progress"` works).
 - `create` without `--list` adds to the board's first list, at the bottom (`--top` puts it at the top).
+- `--label`, `--add` and `--remove` can be repeated. A label matches by ID, then name (case-insensitive),
+  then colour for unnamed labels (e.g. `--add red`). Adding a label the card already has, or removing one
+  it doesn't have, is a harmless no-op.
+- A label that doesn't exist on the board is an error listing the ones that do. Add `--create-labels`
+  (optionally with `--color <green|yellow|orange|red|purple|blue|sky|lime|pink|black>`) to create it, but
+  only when the user wants a new label — otherwise pick from the existing ones.
 - `--desc` accepts Markdown. Use `$'...'` or a heredoc for multi-line text.
 
 ## Output and errors
@@ -59,6 +68,12 @@ Add a task to a specific column:
 ```bash
 trellod lists 4cKNafh3                    # check the column names
 trellod create 4cKNafh3 --list "Doing" --name "Write release notes" --desc "For v0.2"
+```
+
+Label a task:
+```bash
+trellod labels 4cKNafh3                   # see which labels exist
+trellod label 4cKNafh3 <cardId> --add "Bug" --add red --remove "Needs triage"
 ```
 
 When you report back to the user, include each card's `url`.

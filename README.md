@@ -17,13 +17,17 @@ If those aren't set, it falls back to `~/.config/trellod/config.json`, written b
     trellod lists  <boardId>
     trellod tasks  <boardId> [--list <name|id>]
     trellod get    <boardId> <cardId>
-    trellod create <boardId> --name <text> [--list <name|id>] [--desc <text>] [--due <iso>] [--top]
+    trellod create <boardId> --name <text> [--list <name|id>] [--desc <text>] [--due <iso>] [--top] [--label <label>]...
+    trellod labels <boardId>
+    trellod label  <boardId> <cardId> [--add <label>]... [--remove <label>]... [--create-labels [--color <c>]]
     trellod delete <boardId> <cardId> [--archive]
 
 `<boardId>` can be the full ID or the short link from the board URL (`trello.com/b/<shortLink>/...`).
 Output is JSON on stdout. Errors are `{"error": "..."}` on stderr with a non-zero exit code.
 `get` and `delete` refuse to act on a card that isn't on the named board.
 `create` uses the board's first list unless `--list` is given.
+Labels match by ID, then name (case-insensitive), then colour for unnamed labels. Missing labels are an
+error unless `--create-labels` is passed.
 
 Build a standalone binary with `bun run build` (outputs `dist/trellod`).
 
